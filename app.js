@@ -1,5 +1,5 @@
 // ==================== CONFIG ====================
-const GAS_URL = "PASTE_YOUR_GAS_WEB_APP_EXEC_URL_HERE";
+const GAS_URL = "https://script.google.com/macros/s/AKfycbycqF1828J70BXRLr5HR6JMzgDO-9TIN1OF64aK3DOaOtGSJpwkARtOo0zSZw9hC2Bh/exec";
 const GOOGLE_CLIENT_ID = ""; // Optional: paste Google OAuth Client ID for 1-click Google Sign-In
 
 // ==================== STATE ====================
