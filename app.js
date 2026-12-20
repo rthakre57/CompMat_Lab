@@ -1,17 +1,26 @@
-// ==================== CONFIG ====================
+// ==================== CONFIGURATION ====================
+// Paste your deployed Google Apps Script Web App URL (ending in /exec)
 const GAS_URL = "https://script.google.com/macros/s/AKfycbycqF1828J70BXRLr5HR6JMzgDO-9TIN1OF64aK3DOaOtGSJpwkARtOo0zSZw9hC2Bh/exec";
-const GOOGLE_CLIENT_ID = ""; // Optional: paste Google OAuth Client ID for 1-click Google Sign-In
 
-// ==================== STATE ====================
+// Optional: Paste Google OAuth Web Client ID for 1-click Google Sign-In
+const GOOGLE_CLIENT_ID = "";
+
+// ==================== APPLICATION STATE ====================
 let STATE = {
   token: localStorage.getItem("cl_token") || "",
   user: JSON.parse(localStorage.getItem("cl_user") || "null"),
   data: null,
-  activeTab: ""
+  activeTab: "",
+  selectedEvalCol: null,
+  selectedAttCol: null,
+  evalFilter: ""
 };
 
 // ==================== API CLIENT ====================
 async function apiPost(action, payload = {}) {
+  if (!GAS_URL || GAS_URL.includes("PASTE_YOUR_GAS")) {
+    throw new Error("GAS_URL is not configured in app.js.");
+  }
   const res = await fetch(GAS_URL, {
     method: "POST",
     headers: { "Content-Type": "text/plain;charset=utf-8" }, // prevents CORS preflight
@@ -22,13 +31,19 @@ async function apiPost(action, payload = {}) {
   return json;
 }
 
-// ==================== INIT & AUTH ====================
+// ==================== INITIALIZATION & AUTH ====================
 window.addEventListener("DOMContentLoaded", () => {
   initGoogleSignIn();
   document.getElementById("loginForm").addEventListener("submit", onPasscodeLogin);
   document.getElementById("logoutBtn").addEventListener("click", onLogout);
   document.getElementById("refreshBtn").addEventListener("click", loadBootstrap);
   document.getElementById("modalClose").addEventListener("click", closeModal);
+  document.getElementById("modalBackdrop").addEventListener("click", (e) => {
+    if (e.target.id === "modalBackdrop") closeModal();
+  });
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeModal();
+  });
 
   if (STATE.token && STATE.user) {
     showApp();
@@ -50,7 +65,11 @@ function initGoogleSignIn() {
       }
     }
   });
-  google.accounts.id.renderButton(document.getElementById("gSignInBtn"), { theme: "outline", size: "large", width: 340 });
+  google.accounts.id.renderButton(document.getElementById("gSignInBtn"), {
+    theme: "outline",
+    size: "large",
+    width: 360
+  });
 }
 
 async function onPasscodeLogin(e) {
@@ -59,6 +78,7 @@ async function onPasscodeLogin(e) {
   const errEl = document.getElementById("loginError");
   errEl.textContent = "";
   btn.disabled = true;
+  btn.textContent = "Signing in...";
 
   try {
     const email = document.getElementById("loginEmail").value.trim();
@@ -69,6 +89,7 @@ async function onPasscodeLogin(e) {
     errEl.textContent = err.message;
   } finally {
     btn.disabled = false;
+    btn.textContent = "Enter Classroom";
   }
 }
 
@@ -82,12 +103,23 @@ function saveSession(token, user) {
 }
 
 async function onLogout() {
-  try { await apiPost("logout"); } catch (_) {}
+  try {
+    if (STATE.token) await apiPost("logout");
+  } catch (_) {}
   localStorage.removeItem("cl_token");
   localStorage.removeItem("cl_user");
-  STATE = { token: "", user: null, data: null, activeTab: "" };
+  STATE = {
+    token: "",
+    user: null,
+    data: null,
+    activeTab: "",
+    selectedEvalCol: null,
+    selectedAttCol: null,
+    evalFilter: ""
+  };
   document.getElementById("appView").classList.add("hidden");
   document.getElementById("loginView").classList.remove("hidden");
+  document.getElementById("loginPasscode").value = "";
 }
 
 function showApp() {
@@ -100,17 +132,22 @@ function showApp() {
 
 async function loadBootstrap() {
   const area = document.getElementById("contentArea");
-  area.innerHTML = `<div class="card">Loading course data...</div>`;
+  const syncEl = document.getElementById("syncStatus");
+  syncEl.textContent = "Syncing...";
+  area.innerHTML = `<div class="card">Loading classroom data...</div>`;
+
   try {
     STATE.data = await apiPost("getBootstrap");
+    syncEl.textContent = "Updated " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     renderActiveTab();
   } catch (err) {
+    syncEl.textContent = "";
     if (/session expired/i.test(err.message)) return onLogout();
     area.innerHTML = `<div class="card error-text">${esc(err.message)}</div>`;
   }
 }
 
-// ==================== NAVIGATION ====================
+// ==================== SIDEBAR & ROUTER ====================
 function buildSidebar() {
   const role = STATE.user.role;
   const tabs = role === "student"
@@ -166,17 +203,21 @@ function renderActiveTab() {
 // ==================== STUDENT VIEWS ====================
 function viewStudentOverview() {
   const s = STATE.data.studentData;
-  const attPct = s.attendance.student?.summary["Attendance %"] || s.attendance.student?.summary["Percentage"] || "—";
+  const attSummary = s.attendance.student?.summary || {};
+  const attPct = attSummary["Attendance %"] || attSummary["Percentage"] || attSummary["Attendance"] || "—";
+
   const mRow = s.marks.row?.values || [];
   const totalIdx = s.marks.headers.findIndex(h => /^total$/i.test(h));
+  const internalIdx = s.marks.headers.findIndex(h => /^internal$/i.test(h));
   const totalVal = totalIdx >= 0 ? (mRow[totalIdx] || "0") : "—";
+  const internalVal = internalIdx >= 0 ? (mRow[internalIdx] || "0") : "—";
 
   return `
     <div class="grid-kpi">
       <div class="card"><div class="kpi-label">Submitted PDFs</div><div class="kpi-value">${s.summary.submitted} / ${s.summary.total}</div></div>
-      <div class="card"><div class="kpi-label">Pending Submissions</div><div class="kpi-value">${s.summary.pending}</div></div>
+      <div class="card"><div class="kpi-label">Pending Tasks</div><div class="kpi-value">${s.summary.pending}</div></div>
       <div class="card"><div class="kpi-label">Attendance</div><div class="kpi-value">${esc(attPct)}</div></div>
-      <div class="card"><div class="kpi-label">Grand Total (/50)</div><div class="kpi-value">${esc(totalVal)}</div></div>
+      <div class="card"><div class="kpi-label">Internal / Total</div><div class="kpi-value">${esc(internalVal)} / ${esc(totalVal)}</div></div>
     </div>
     <div class="card">
       <h3>Latest Announcements</h3>
@@ -190,8 +231,8 @@ function viewStudentSubmissions() {
   return `
     <div class="grid-cards">
       ${subs.map(item => `
-        <div class="card">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <div class="card" style="display:flex;flex-direction:column;justify-content:space-between;">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:12px;">
             <strong>${esc(item.name)}</strong>
             <span class="badge ${item.isSubmitted ? "badge-green" : "badge-red"}">${esc(item.status)}</span>
           </div>
@@ -211,21 +252,26 @@ function viewStudentMarks() {
   if (!row) return `<div class="card">No marks recorded yet.</div>`;
 
   const cols = headers.map((h, i) => ({ h, max: maxMarks[i], val: row.values[i] }))
-    .filter((x, i) => i >= 3 && x.h);
+    .filter((x, i) => i >= 3 && (x.h || x.max));
 
   return `
     <div class="table-wrap" style="margin-bottom:20px;">
       <table>
-        <thead><tr><th>Assessment</th><th>Max Marks</th><th>Obtained</th></tr></thead>
+        <thead><tr><th>Assessment / Criterion</th><th>Max Marks</th><th>Obtained</th></tr></thead>
         <tbody>
-          ${cols.map(c => `<tr><td>${esc(c.h)}</td><td>${esc(c.max)}</td><td><strong>${esc(c.val || "—")}</strong></td></tr>`).join("")}
+          ${cols.map(c => `
+            <tr>
+              <td>${esc(c.h || c.max)}</td>
+              <td>${esc(c.max || "—")}</td>
+              <td><strong>${esc(c.val || "—")}</strong></td>
+            </tr>`).join("")}
         </tbody>
       </table>
     </div>
     ${breakdown ? `
       <div class="card">
-        <h3>Itemized Marks Breakdown</h3>
-        ${breakdown.map(b => `<p><strong>${esc(b.label)}:</strong> ${esc(b.value)}</p>`).join("")}
+        <h3>Marks Breakdown &amp; Instructor Remarks</h3>
+        ${breakdown.map(b => `<p style="margin:8px 0;"><strong>${esc(b.label)}:</strong> ${esc(b.value)}</p>`).join("")}
       </div>` : ""}
   `;
 }
@@ -263,18 +309,25 @@ function viewFacultyOverview() {
 
   return `
     <div class="grid-kpi">
-      <div class="card"><div class="kpi-label">Total Students</div><div class="kpi-value">${totalStudents}</div></div>
+      <div class="card"><div class="kpi-label">Enrolled Students</div><div class="kpi-value">${totalStudents}</div></div>
       <div class="card"><div class="kpi-label">Assessments</div><div class="kpi-value">${f.assessments.length}</div></div>
-      <div class="card"><div class="kpi-label">Submissions Received</div><div class="kpi-value">${submittedSlots} / ${totalSlots}</div></div>
+      <div class="card"><div class="kpi-label">PDFs Received</div><div class="kpi-value">${submittedSlots} / ${totalSlots}</div></div>
       <div class="card"><div class="kpi-label">Completion Rate</div><div class="kpi-value">${totalSlots ? Math.round((submittedSlots / totalSlots) * 100) : 0}%</div></div>
     </div>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Roll No</th><th>Student</th><th>Submitted</th></tr></thead>
+        <thead><tr><th>Roll No</th><th>Student Name</th><th>Email</th><th>Submitted</th></tr></thead>
         <tbody>
           ${f.students.map(st => {
             const cnt = f.assessments.filter(a => st.subs[a.col]?.isSubmitted).length;
-            return `<tr><td>${esc(st.rollNo)}</td><td>${esc(st.name)}</td><td>${cnt} / ${f.assessments.length}</td></tr>`;
+            const rate = f.assessments.length ? Math.round((cnt / f.assessments.length) * 100) : 0;
+            return `
+              <tr>
+                <td><strong>${esc(st.rollNo)}</strong></td>
+                <td>${esc(st.name)}</td>
+                <td class="muted">${esc(st.email)}</td>
+                <td><span class="badge ${cnt === f.assessments.length ? "badge-green" : "badge-amber"}">${cnt} / ${f.assessments.length} (${rate}%)</span></td>
+              </tr>`;
           }).join("")}
         </tbody>
       </table>
@@ -286,19 +339,26 @@ function viewFacultyEvaluation() {
   const f = STATE.data.facultyData;
   const selCol = STATE.selectedEvalCol || f.assessments[0]?.col;
   STATE.selectedEvalCol = selCol;
+  const q = (STATE.evalFilter || "").toLowerCase();
+
+  const filtered = f.students.filter(st =>
+    !q || st.rollNo.toLowerCase().includes(q) || st.name.toLowerCase().includes(q)
+  );
 
   return `
     <div class="form-row">
-      <label><strong>Assessment:</strong></label>
+      <label for="evalAssSelect"><strong>Assessment:</strong></label>
       <select id="evalAssSelect" onchange="STATE.selectedEvalCol=Number(this.value); renderActiveTab();">
         ${f.assessments.map(a => `<option value="${a.col}" ${a.col === selCol ? "selected" : ""}>${esc(a.name)}</option>`).join("")}
       </select>
+      <input type="text" placeholder="Search roll no or name..." value="${escAttr(STATE.evalFilter)}"
+        oninput="STATE.evalFilter=this.value; renderActiveTab();" style="min-width:220px;" />
     </div>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Roll No</th><th>Student</th><th>Submission</th><th>Evaluation Marks / Grade</th><th>Save</th></tr></thead>
+        <thead><tr><th>Roll No</th><th>Student</th><th>PDF Submission</th><th>Marks / Grade</th><th>Action</th></tr></thead>
         <tbody>
-          ${f.students.map(st => {
+          ${filtered.map(st => {
             const sub = st.subs[selCol] || {};
             const evalRow = f.evaluation.rows.find(r =>
               (st.rollNo && String(r.colB).toLowerCase() === st.rollNo.toLowerCase()) ||
@@ -307,15 +367,15 @@ function viewFacultyEvaluation() {
             const currVal = evalRow ? (evalRow.values[selCol] || "") : "";
             return `
               <tr>
-                <td>${esc(st.rollNo)}</td>
+                <td><strong>${esc(st.rollNo)}</strong></td>
                 <td>${esc(st.name)}</td>
                 <td>
                   ${sub.isSubmitted
-                    ? `<button class="btn btn-outline btn-sm" onclick="previewPdf('${escAttr(sub.url)}', '${escAttr(st.name)}')">View PDF</button>`
+                    ? `<button class="btn btn-outline btn-sm" onclick="previewPdf('${escAttr(sub.url)}', '${escAttr(st.name + " (" + st.rollNo + ")")}')">View PDF</button>`
                     : `<span class="badge badge-red">Not submitted</span>`}
                 </td>
-                <td><input type="text" id="eval_${st.row}_${selCol}" value="${escAttr(currVal)}" style="width:90px" /></td>
-                <td><button class="btn btn-primary btn-sm" onclick="saveEval(${st.row}, ${selCol})">Save</button></td>
+                <td><input type="text" id="eval_${st.row}_${selCol}" value="${escAttr(currVal)}" style="width:95px" placeholder="e.g. 2 or A" /></td>
+                <td><button class="btn btn-primary btn-sm" id="saveBtn_${st.row}_${selCol}" onclick="saveEval(${st.row}, ${selCol})">Save</button></td>
               </tr>`;
           }).join("")}
         </tbody>
@@ -326,11 +386,16 @@ function viewFacultyEvaluation() {
 
 async function saveEval(subRow, subCol) {
   const val = document.getElementById(`eval_${subRow}_${subCol}`).value.trim();
+  const btn = document.getElementById(`saveBtn_${subRow}_${subCol}`);
+  btn.disabled = true;
+  btn.textContent = "Saving...";
   try {
     await apiPost("saveEvaluationValue", { subRow, subCol, value: val });
-    alert("Saved to Evaluation sheet!");
-    loadBootstrap();
+    btn.textContent = "Saved ✓";
+    setTimeout(() => loadBootstrap(), 600);
   } catch (err) {
+    btn.disabled = false;
+    btn.textContent = "Save";
     alert(err.message);
   }
 }
@@ -347,7 +412,7 @@ function viewFacultyAttendance() {
       <select onchange="STATE.selectedAttCol=Number(this.value); renderActiveTab();">
         ${att.sessions.map(s => `<option value="${s.col}" ${s.col === selCol ? "selected" : ""}>${esc(s.name)}</option>`).join("")}
       </select>
-      <button class="btn btn-primary" onclick="saveAttendanceAll(${selCol})">Save Attendance</button>
+      <button id="saveAttBtn" class="btn btn-primary" onclick="saveAttendanceAll(${selCol})">Save Session Attendance</button>
     </div>
     <div class="table-wrap">
       <table>
@@ -357,7 +422,7 @@ function viewFacultyAttendance() {
             const cur = r.marks[selCol] || "";
             return `
               <tr>
-                <td>${esc(r.rollNo)}</td>
+                <td><strong>${esc(r.rollNo)}</strong></td>
                 <td>${esc(r.name)}</td>
                 <td>
                   <select class="att-input" data-row="${r.row}">
@@ -373,32 +438,36 @@ function viewFacultyAttendance() {
 }
 
 async function saveAttendanceAll(col) {
+  const btn = document.getElementById("saveAttBtn");
   const entries = [...document.querySelectorAll(".att-input")].map(el => ({
     row: Number(el.dataset.row),
     status: el.value
   }));
+  btn.disabled = true;
+  btn.textContent = "Saving...";
   try {
     await apiPost("saveAttendanceBatch", { col, entries });
-    alert("Attendance saved!");
     loadBootstrap();
   } catch (err) {
+    btn.disabled = false;
+    btn.textContent = "Save Session Attendance";
     alert(err.message);
   }
 }
 
-// ==================== SHARED & ADMIN VIEWS ====================
+// ==================== ANNOUNCEMENTS & ADMIN ====================
 function viewAnnouncements() {
   const canPost = STATE.user.role !== "student";
   return `
     ${canPost ? `
       <div class="card" style="margin-bottom:20px;">
-        <h3>Post Announcement</h3>
+        <h3>Post New Announcement</h3>
         <div class="form-row">
           <input type="text" id="annTitle" placeholder="Subject / Title" style="flex:1;min-width:220px;" />
-          <input type="text" id="annUrl" placeholder="Optional PDF / Link URL" style="flex:1;min-width:220px;" />
+          <input type="text" id="annUrl" placeholder="Optional PDF / Google Drive Link" style="flex:1;min-width:220px;" />
         </div>
-        <textarea id="annMsg" rows="3" placeholder="Message..." style="width:100%;margin-bottom:10px;"></textarea>
-        <button class="btn btn-primary" onclick="postNotice()">Publish Notice</button>
+        <textarea id="annMsg" rows="3" placeholder="Write announcement message..." style="width:100%;margin-bottom:10px;"></textarea>
+        <button id="postAnnBtn" class="btn btn-primary" onclick="postNotice()">Publish Notice</button>
       </div>` : ""}
     <div class="card">${renderNoticeList(STATE.data.announcements)}</div>
   `;
@@ -408,17 +477,20 @@ function renderNoticeList(list) {
   if (!list.length) return `<p class="muted">No announcements posted yet.</p>`;
   return list.map(n => `
     <div style="border-bottom:1px solid var(--border);padding:12px 0;">
-      <div style="display:flex;justify-content:space-between;">
+      <div style="display:flex;justify-content:space-between;gap:10px;">
         <strong>${esc(n.title)}</strong>
         <span class="muted">${esc(n.date)}</span>
       </div>
       <p style="margin:6px 0;">${esc(n.message)}</p>
-      <div class="muted">Posted by ${esc(n.postedBy)} ${n.attachment ? `· <a href="${escAttr(n.attachment)}" target="_blank">Attachment</a>` : ""}</div>
+      <div class="muted">Posted by ${esc(n.postedBy)} ${n.attachment ? `· <a href="${escAttr(n.attachment)}" target="_blank" rel="noopener">View Attachment</a>` : ""}</div>
     </div>
   `).join("");
 }
 
 async function postNotice() {
+  const btn = document.getElementById("postAnnBtn");
+  btn.disabled = true;
+  btn.textContent = "Publishing...";
   try {
     await apiPost("postAnnouncement", {
       title: document.getElementById("annTitle").value,
@@ -427,6 +499,8 @@ async function postNotice() {
     });
     loadBootstrap();
   } catch (err) {
+    btn.disabled = false;
+    btn.textContent = "Publish Notice";
     alert(err.message);
   }
 }
@@ -435,24 +509,28 @@ function viewAdminManage() {
   return `
     <div class="card" style="margin-bottom:20px;">
       <h3>Add Student to Roster</h3>
+      <p class="muted">Adds student to Submissions, initializes their passcode to their Roll No, and applies row locks.</p>
       <div class="form-row">
         <input type="text" id="newRoll" placeholder="Roll No (e.g. STU-125)" />
         <input type="text" id="newName" placeholder="Full Name" />
         <input type="text" id="newEmail" placeholder="Email ID" />
-        <button class="btn btn-primary" onclick="addStudent()">Add & Lock Row</button>
+        <button id="addStuBtn" class="btn btn-primary" onclick="addStudent()">Add &amp; Lock Row</button>
       </div>
     </div>
     <div class="card">
       <h3>Workbook Maintenance</h3>
+      <p class="muted">Run server-side Google Sheet protection and green color sync remotely.</p>
       <div class="form-row">
-        <button class="btn btn-outline" onclick="runMaint('applyLocks')">Apply Sheet & Row Locks</button>
-        <button class="btn btn-outline" onclick="runMaint('syncColors')">Sync Pending Green Colors</button>
+        <button class="btn btn-outline" onclick="runMaint('applyLocks')">Apply Sheet &amp; Row Locks</button>
+        <button class="btn btn-outline" onclick="runMaint('syncColors')">Sync Submitted Green Colors</button>
       </div>
     </div>
   `;
 }
 
 async function addStudent() {
+  const btn = document.getElementById("addStuBtn");
+  btn.disabled = true;
   try {
     await apiPost("addOrUpdateStudent", {
       rollNo: document.getElementById("newRoll").value,
@@ -462,6 +540,7 @@ async function addStudent() {
     alert("Student added and row locked! Initial passcode = Roll No.");
     loadBootstrap();
   } catch (err) {
+    btn.disabled = false;
     alert(err.message);
   }
 }
@@ -479,9 +558,9 @@ async function runMaint(task) {
 function openUploadModal(row, col, title) {
   document.getElementById("modalTitle").textContent = "Upload PDF — " + title;
   document.getElementById("modalBody").innerHTML = `
-    <p class="muted">Select a PDF file (max 25 MB). Once uploaded, your cell updates to <strong>View PDF</strong> and locks automatically.</p>
-    <input type="file" id="pdfInput" accept="application/pdf,.pdf" style="margin:10px 0;width:100%;" />
-    <button id="uploadSubmitBtn" class="btn btn-primary full" onclick="submitPdfUpload(${row}, ${col})">Upload & Submit PDF</button>
+    <p class="muted">Select a PDF file (max 25 MB). After upload, your cell updates to <strong>View PDF</strong> and locks automatically.</p>
+    <input type="file" id="pdfInput" accept="application/pdf,.pdf" style="margin:12px 0;width:100%;" />
+    <button id="uploadSubmitBtn" class="btn btn-primary full" onclick="submitPdfUpload(${row}, ${col})">Upload &amp; Submit PDF</button>
     <p id="uploadMsg" class="muted" style="margin-top:10px;"></p>
   `;
   document.getElementById("modalBackdrop").classList.remove("hidden");
@@ -502,6 +581,7 @@ function submitPdfUpload(row, col) {
   }
 
   btn.disabled = true;
+  btn.textContent = "Uploading...";
   msg.textContent = "Uploading PDF to Google Drive...";
 
   const reader = new FileReader();
@@ -513,6 +593,7 @@ function submitPdfUpload(row, col) {
       loadBootstrap();
     } catch (err) {
       btn.disabled = false;
+      btn.textContent = "Upload & Submit PDF";
       msg.textContent = "Error: " + err.message;
     }
   };
@@ -533,6 +614,8 @@ function closeModal() {
 
 // ==================== ESCAPE HELPERS ====================
 function esc(s) {
-  return String(s ?? "").replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+  return String(s ?? "").replace(/[&<>"']/g, m => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[m]));
 }
 function escAttr(s) { return esc(s); }
