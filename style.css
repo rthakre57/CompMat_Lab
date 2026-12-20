@@ -7,11 +7,9 @@
 
   /* SageMath / Academic Navy-Indigo Palette */
   --dark: #0f1c2e;
-  --dark-elevated: #182a42;
-  --primary: #2b5b9e;        /* SageMath academic blue */
+  --primary: #2b5b9e;
   --primary-hover: #1e467d;
   --primary-soft: #eaf1fb;
-  --accent: #0f766e;         /* Lab teal accent */
 
   /* Semantic Status Colors */
   --green-bg: #dcfce7;
@@ -42,7 +40,6 @@ body {
   margin: 0;
   color: var(--text);
   background-color: var(--bg);
-  /* Subtle mathematical graph-paper background */
   background-image:
     linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
     linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
