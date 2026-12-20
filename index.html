@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ClassLedger Portal — R1B1 Mathematics</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body>
+
+  <!-- LOGIN VIEW -->
+  <section id="loginView" class="login-wrap">
+    <div class="login-card">
+      <div class="brand-badge">R1B1 · Mathematics · Fall 2026</div>
+      <h1>ClassLedger Portal</h1>
+      <p class="muted">Sign in with your registered email and passcode.</p>
+
+      <div id="googleBtnWrap" class="hidden" style="margin-bottom: 14px;">
+        <div id="gSignInBtn"></div>
+        <div class="divider"><span>or use passcode</span></div>
+      </div>
+
+      <form id="loginForm">
+        <label>Registered Email</label>
+        <input type="email" id="loginEmail" required placeholder="student@university.edu" />
+
+        <label>Passcode</label>
+        <input type="password" id="loginPasscode" required placeholder="Roll No (e.g. STU-101)" />
+
+        <button type="submit" id="loginBtn" class="btn btn-primary full">Sign In</button>
+      </form>
+      <p id="loginError" class="error-text"></p>
+    </div>
+  </section>
+
+  <!-- APP SHELL -->
+  <section id="appView" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="sidebar-head">
+        <h2>ClassLedger</h2>
+        <span class="sub">Fall 2026 · Lab Portal</span>
+      </div>
+      <nav id="sidebarNav" class="nav-list"></nav>
+      <div class="sidebar-foot">
+        <div id="userInfo" class="user-chip"></div>
+        <button id="logoutBtn" class="btn btn-ghost full">Sign Out</button>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <h2 id="viewTitle">Dashboard</h2>
+        <button id="refreshBtn" class="btn btn-outline">↻ Refresh</button>
+      </header>
+      <div id="contentArea" class="content-area"></div>
+    </main>
+  </section>
+
+  <!-- MODAL (PDF Upload / Drive PDF Preview) -->
+  <div id="modalBackdrop" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3 id="modalTitle">Modal</h3>
+        <button id="modalClose" class="icon-btn">&times;</button>
+      </div>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
